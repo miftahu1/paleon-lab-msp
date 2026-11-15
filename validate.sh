@@ -142,26 +142,42 @@ check_no_secrets() {
 }
 
 check_git_ignored() {
-  # Check if terraform state or secrets are tracked
+  # Check whether sensitive files are tracked by Git.
+  local repo_root
+  local tracked_files
+  local tracked_file
+  local pattern
+  local issues=0
+
   local ignored_patterns=(
     "*.tfstate"
     "*.tfstate.*"
-    ".terraform/"
+    ".terraform/*"
     "*.pem"
     "*.key"
     "*.crt"
     "id_rsa*"
+    "*/id_rsa*"
     "*.kubeconfig"
     ".aws/credentials"
   )
 
-  local issues=0
-  for pattern in "${ignored_patterns[@]}"; do
-    if git ls-files | grep -qE "$pattern" 2>/dev/null; then
-      log_fail "Git tracks ignored pattern: $pattern"
-      issues=$((issues + 1))
-    fi
-  done
+  repo_root="$(pwd -P)"
+
+  if ! tracked_files=$(git -c safe.directory="$repo_root" -C "$repo_root" ls-files 2>/dev/null); then
+    log_fail "Unable to inspect Git tracked files"
+    return 1
+  fi
+
+  while IFS= read -r tracked_file; do
+    for pattern in "${ignored_patterns[@]}"; do
+      if [[ "$tracked_file" == $pattern ]]; then
+        log_fail "Git tracks sensitive file: $tracked_file"
+        issues=$((issues + 1))
+        break
+      fi
+    done
+  done <<< "$tracked_files"
 
   if [[ $issues -eq 0 ]]; then
     log_pass "Git ignores sensitive files correctly"
@@ -198,7 +214,7 @@ check_dir "website/clienta" "Client A website"
 check_dir "website/clienta/docs" "Client A docs"
 check_dir "website/clientb" "Client B website"
 check_dir "website/clientc" "Client C website"
-check_dir "website/clientc/.git" "Client C .git directory"
+check_dir "test-fixtures/clientc-git-metadata" "Client C .git directory"
 check_dir "website/clientd" "Client D website"
 check_dir "docs" "Documentation"
 
@@ -230,8 +246,8 @@ check_file "website/clienta/index.html" "Client A homepage"
 check_file "website/clienta/docs/api-reference.js" "Client A ARN trap"
 check_file "website/clientb/index.html" "Client B homepage"
 check_file "website/clientc/index.html" "Client C homepage"
-check_file "website/clientc/.git/HEAD" "Client C .git/HEAD"
-check_file "website/clientc/.git/config" "Client C .git/config"
+check_file "test-fixtures/clientc-git-metadata/HEAD" "Client C .git/HEAD"
+check_file "test-fixtures/clientc-git-metadata/config" "Client C .git/config"
 check_file "website/clientd/index.html" "Client D homepage"
 
 # --- 6. Syntax Validation ---
@@ -272,7 +288,7 @@ for file in \
   terraform/scripts/*.sh \
   expected.yaml \
   website/clienta/docs/api-reference.js \
-  website/clientc/.git/config; do
+  test-fixtures/clientc-git-metadata/config; do
   if [[ -f "$file" ]]; then
     check_no_secrets "$file"
   fi
@@ -291,13 +307,13 @@ else
 fi
 
 # Check clientc .git files have content
-if grep -q "ref: refs/heads/main" website/clientc/.git/HEAD; then
+if grep -q "ref: refs/heads/main" test-fixtures/clientc-git-metadata/HEAD; then
   log_pass "Client C .git/HEAD has correct content"
 else
   log_fail "Client C .git/HEAD missing or incorrect content"
 fi
 
-if grep -q "github.com/meridian-consulting/internal-docs.git" website/clientc/.git/config; then
+if grep -q "github.com/meridian-consulting/internal-docs.git" test-fixtures/clientc-git-metadata/config; then
   log_pass "Client C .git/config has expected remote URL"
 else
   log_fail "Client C .git/config missing or incorrect remote URL"
@@ -318,11 +334,11 @@ else
   log_pass "Client C HTTP bootstrap does not expose .git files"
 fi
 
-# Check clientb missing X-Content-Type-Options in HTTPS
-if grep -q "INTENTIONALLY MISSING.*X-Content-Type-Options" nginx/https-final/clientb.conf; then
-  log_pass "Client B HTTPS config intentionally missing X-Content-Type-Options"
+# Check clientb actually omits the X-Content-Type-Options directive
+if grep -Eq '^[[:space:]]*add_header[[:space:]]+X-Content-Type-Options([[:space:]]|$)' nginx/https-final/clientb.conf; then
+  log_fail "Client B HTTPS config unexpectedly defines X-Content-Type-Options"
 else
-  log_fail "Client B HTTPS config should intentionally miss X-Content-Type-Options"
+  log_pass "Client B HTTPS config intentionally omits X-Content-Type-Options"
 fi
 
 # Check clientc missing HSTS and CSP in HTTPS (check for add_header directives, not comments)
@@ -449,56 +465,131 @@ fi
 log_info "=== Validating expected.yaml Structure ==="
 if command -v python3 >/dev/null 2>&1; then
   if python3 << 'PYEOF'
-import yaml
 import sys
+import yaml
 
-with open('expected.yaml', 'r') as f:
+with open("expected.yaml", "r") as f:
     data = yaml.safe_load(f)
 
-required_keys = ['site', 'hostnames', 'summary', 'false_positive_controls', 'port_expectations', 'certificate_expectations', 'header_expectations', 'dns_email_expectations', 'validation_rules']
+errors = []
+
+required_keys = [
+    "site", "sector", "detections", "must_not_flag",
+    "host_expectations", "port_expectations",
+    "certificate_expectations", "dns_email_expectations",
+    "validation_rules"
+]
+
 for key in required_keys:
     if key not in data:
-        print(f"FAIL: expected.yaml missing required key: {key}")
-        sys.exit(1)
+        errors.append(f"Missing required key: {key}")
 
-hostnames = [h['name'] for h in data['hostnames']]
-expected_hostnames = [
-    'msp.paleon-lab-msp.com',
-    'clienta.paleon-lab-msp.com',
-    'clientb.paleon-lab-msp.com',
-    'clientc.paleon-lab-msp.com',
-    'clientd.paleon-lab-msp.com'
-]
-for hn in expected_hostnames:
-    if hn not in hostnames:
-        print(f"FAIL: expected.yaml missing hostname: {hn}")
-        sys.exit(1)
+expected_postures = {
+    "msp.paleon-lab-msp.com": "clean",
+    "clienta.paleon-lab-msp.com": "clean",
+    "clientb.paleon-lab-msp.com": "subtle",
+    "clientc.paleon-lab-msp.com": "neglected",
+    "clientd.paleon-lab-msp.com": "clean",
+}
 
-postures = {h['name']: h['posture'] for h in data['hostnames']}
-assert postures['msp.paleon-lab-msp.com'] == 'clean'
-assert postures['clienta.paleon-lab-msp.com'] == 'clean'
-assert postures['clientb.paleon-lab-msp.com'] == 'subtle'
-assert postures['clientc.paleon-lab-msp.com'] == 'neglected'
-assert postures['clientd.paleon-lab-msp.com'] == 'clean'
+hosts = data.get("host_expectations", [])
+if isinstance(hosts, list):
+    postures = {h.get("hostname"): h.get("posture") for h in hosts}
+    for hostname, posture in expected_postures.items():
+        if postures.get(hostname) != posture:
+            errors.append(f"Incorrect or missing posture: {hostname}")
+else:
+    errors.append("host_expectations must be a list")
 
-summary = data['summary']
-assert summary['total_expected_findings'] == 9
-assert summary['by_category']['tls'] == 2
-assert summary['by_category']['http_headers'] == 3
-assert summary['by_category']['dns_email'] == 1
-assert summary['by_category']['exposed_files'] == 2
-assert summary['by_category']['open_ports'] == 1
-assert summary['by_severity']['high'] == 2
-assert summary['by_severity']['medium'] == 6
-assert summary['by_severity']['low'] == 1
-assert summary['by_severity']['critical'] == 0
-assert summary['by_client']['clientb.paleon-lab-msp.com'] == 2
-assert summary['by_client']['clientc.paleon-lab-msp.com'] == 7
+expected_severities = {
+    "clientb-tls-expiring": "medium",
+    "clientb-missing-x-content-type-options": "low",
+    "clientc-tls-expired": "high",
+    "clientc-missing-hsts": "low",
+    "clientc-missing-csp": "low",
+    "clientc-dmarc-p-none": "medium",
+    "clientc-exposed-git-head": "medium",
+    "clientc-exposed-git-config": "high",
+    "clientc-open-port-5432": "medium",
+}
 
-print("PASS: expected.yaml structure and content validated")
+detections = data.get("detections", [])
+if not isinstance(detections, list):
+    errors.append("detections must be a list")
+else:
+    if len(detections) != 9:
+        errors.append(f"Expected 9 detections, found {len(detections)}")
+
+    detection_map = {d.get("id"): d for d in detections}
+
+    for finding_id, severity in expected_severities.items():
+        finding = detection_map.get(finding_id)
+        if finding is None:
+            errors.append(f"Missing detection: {finding_id}")
+        elif finding.get("severity") != severity:
+            errors.append(
+                f"{finding_id}: expected severity {severity}, "
+                f"found {finding.get('severity')}"
+            )
+
+    severity_counts = {
+        severity: sum(1 for d in detections if d.get("severity") == severity)
+        for severity in ("critical", "high", "medium", "low")
+    }
+    expected_counts = {
+        "critical": 0, "high": 2, "medium": 4, "low": 3
+    }
+    if severity_counts != expected_counts:
+        errors.append(
+            f"Severity totals incorrect: {severity_counts}"
+        )
+
+    category_counts = {}
+    for finding in detections:
+        category = finding.get("category")
+        category_counts[category] = category_counts.get(category, 0) + 1
+
+    expected_categories = {
+        "tls": 2,
+        "security_headers": 3,
+        "dns_email": 1,
+        "exposed_files": 2,
+        "open_ports": 1,
+    }
+    if category_counts != expected_categories:
+        errors.append(
+            f"Category totals incorrect: {category_counts}"
+        )
+
+certificates = data.get("certificate_expectations", [])
+if isinstance(certificates, list):
+    cert_map = {c.get("hostname"): c for c in certificates}
+
+    for hostname in (
+        "cert-test-01.paleon-lab-msp.com",
+        "cert-test-02.paleon-lab-msp.com",
+    ):
+        cert = cert_map.get(hostname)
+        if cert is None:
+            errors.append(f"Missing certificate expectation: {hostname}")
+        elif (
+            cert.get("type") != "letsencrypt"
+            or cert.get("status") != "valid_trusted"
+            or cert.get("must_not_flag") is not True
+        ):
+            errors.append(f"Incorrect certificate expectation: {hostname}")
+else:
+    errors.append("certificate_expectations must be a list")
+
+if errors:
+    for error in errors:
+        print(f"FAIL: {error}")
+    sys.exit(1)
+
+print("PASS: normalized expected.yaml schema and all Site 5 expectations validated")
 PYEOF
   then
-    log_pass "expected.yaml structure validated"
+    log_pass "expected.yaml structure and findings validated"
   else
     log_fail "expected.yaml structure validation failed"
   fi
@@ -530,15 +621,15 @@ done
 
 # --- 12. Client C deployment and role validation ---
 log_info "=== Validating Client C and role separation ==="
-if [[ -f "website/clientc/.git/HEAD" && -f "website/clientc/.git/config" ]]; then
+if [[ -f "test-fixtures/clientc-git-metadata/HEAD" && -f "test-fixtures/clientc-git-metadata/config" ]]; then
   log_pass "Client C git metadata files are present at the expected paths"
 else
   log_fail "Client C git metadata files missing from expected paths"
 fi
 
-if grep -q "cp /opt/paleon/website/clientc/.git/HEAD" terraform/user_data.sh || \
-   grep -q "cp /opt/paleon/website/clientc/.git/config" terraform/user_data.sh || \
-   grep -q "cp -r /opt/paleon/website/clientc/.git/\. \$\{WEBSITE_ROOT\}/clientc/.git/" terraform/user_data.sh; then
+if grep -q "cp /opt/paleon/test-fixtures/clientc-git-metadata/HEAD" terraform/user_data.sh || \
+   grep -q "cp /opt/paleon/test-fixtures/clientc-git-metadata/config" terraform/user_data.sh || \
+   grep -q "cp -r /opt/paleon/test-fixtures/clientc-git-metadata/\. \$\{WEBSITE_ROOT\}/clientc/.git/" terraform/user_data.sh; then
   log_pass "Client C user_data deploys .git safely (explicit files or safe cp -r source/.git/. pattern)"
 else
   log_fail "Client C user_data must copy only HEAD/config or use safe 'cp -r source/.git/.' pattern (avoid nested .git/.git)"
@@ -591,6 +682,28 @@ if grep -q 'CLEAN_TARGET_IP' verify.sh && grep -q 'CLIENTC_TARGET_IP' verify.sh;
   log_pass "verify.sh defines clean/clientc target variables"
 else
   log_fail "verify.sh target IP variables are missing"
+fi
+
+# --- 13b. TLS-only certificate test targets ---
+log_info "=== Validating TLS-only certificate test targets ==="
+
+if grep -Fq 'HOSTNAMES=("msp" "clienta" "clientb" "clientc" "clientd")' verify.sh; then
+  log_pass "Original five scanner targets remain unchanged"
+else
+  log_fail "Original five scanner targets were changed"
+fi
+
+if grep -Fq 'TLS_TEST_FQDNS=("cert-test-01.$DOMAIN" "cert-test-02.$DOMAIN")' verify.sh && \
+   grep -Fq 'for fqdn in "${FQDNS[@]}" "${TLS_TEST_FQDNS[@]}"; do' verify.sh; then
+  log_pass "Both certificate test hosts are included in TLS verification only"
+else
+  log_fail "TLS-only certificate test targets are missing"
+fi
+
+if grep -Fq '"$fqdn" == "cert-test-01.$DOMAIN" || "$fqdn" == "cert-test-02.$DOMAIN"' verify.sh; then
+  log_pass "Both certificate test hosts are recognised as expected Let's Encrypt certificates"
+else
+  log_fail "Let's Encrypt issuer expectations missing for certificate test hosts"
 fi
 
 # --- 14. reset.sh Regression Test (static analysis) ---

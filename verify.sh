@@ -354,7 +354,11 @@ done
 # --- 5. TLS Certificate Verification ---
 log_section "TLS Certificate Verification"
 
-for fqdn in "${FQDNS[@]}"; do
+# Additional certificate-only test hosts.
+# Keep these out of DNS, HTTP, header and email checks.
+TLS_TEST_FQDNS=("cert-test-01.$DOMAIN" "cert-test-02.$DOMAIN")
+
+for fqdn in "${FQDNS[@]}" "${TLS_TEST_FQDNS[@]}"; do
   log_info "Checking certificate for $fqdn..."
 
   cert_pem=$(extract_certificate_pem "$fqdn")
@@ -420,7 +424,7 @@ for fqdn in "${FQDNS[@]}"; do
 
   if [[ -n "$issuer" ]]; then
     if echo "$issuer" | grep -qi "Let's Encrypt"; then
-      if [[ "$fqdn" == "msp.$DOMAIN" || "$fqdn" == "clienta.$DOMAIN" || "$fqdn" == "clientd.$DOMAIN" ]]; then
+      if [[ "$fqdn" == "msp.$DOMAIN" || "$fqdn" == "clienta.$DOMAIN" || "$fqdn" == "clientd.$DOMAIN" || "$fqdn" == "cert-test-01.$DOMAIN" || "$fqdn" == "cert-test-02.$DOMAIN" ]]; then
         log_pass "$fqdn - Let's Encrypt certificate (expected)"
       else
         log_warn "$fqdn - Let's Encrypt certificate (unexpected for this host)"
