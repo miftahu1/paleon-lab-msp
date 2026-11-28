@@ -25,7 +25,7 @@ detections:
     category: tls
     target: clientc.paleon-lab-msp.com
     expect:
-      certificate_type: self_signed
+      certificate_type: private_ca_signed
       certificate_expired: true
     severity: high
     claim: observed
@@ -184,7 +184,7 @@ certificate_expectations:
     days_until_expiry: 10
 
   - hostname: clientc.paleon-lab-msp.com
-    type: self_signed
+    type: private_ca_signed
     status: expired
 
   - hostname: clientd.paleon-lab-msp.com
