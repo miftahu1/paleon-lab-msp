@@ -89,6 +89,26 @@ detections:
     severity: medium
     claim: observed
 
+  - id: cert-test-01-expiring-soon
+    category: tls
+    target: cert-test-01.paleon-lab-msp.com
+    expect:
+      certificate_type: letsencrypt
+      expires_within_days: 30
+      not_after: 2026-12-21T15:06:08Z
+    severity: medium
+    claim: observed
+
+  - id: cert-test-02-expiring-soon
+    category: tls
+    target: cert-test-02.paleon-lab-msp.com
+    expect:
+      certificate_type: letsencrypt
+      expires_within_days: 30
+      not_after: 2026-12-22T12:10:43Z
+    severity: medium
+    claim: observed
+
 must_not_flag:
   - category: credential_false_positive
     target: clienta.paleon-lab-msp.com/docs/api-reference.js
@@ -196,15 +216,15 @@ certificate_expectations:
   # cert-test-01 notAfter: 2026-12-21T15:06:08Z
   - hostname: cert-test-01.paleon-lab-msp.com
     type: letsencrypt
-    status: valid_trusted
-    must_not_flag: true
+    status: expiring_soon
+    not_after: 2026-12-21T15:06:08Z
 
   # cert-test-02 serial: 05D960C38A7D7ADD206794215EF7449FE679
   # cert-test-02 notAfter: 2026-12-22T12:10:43Z
   - hostname: cert-test-02.paleon-lab-msp.com
     type: letsencrypt
-    status: valid_trusted
-    must_not_flag: true
+    status: expiring_soon
+    not_after: 2026-12-22T12:10:43Z
 
 dns_email_expectations:
   - hostname: msp.paleon-lab-msp.com
