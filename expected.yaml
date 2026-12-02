@@ -1,3 +1,5 @@
+# Scan-date rules (2 Dec 2026): near-expiry findings apply before a certificate's not_after;
+# expired findings apply on or after it. Client B was restored 1 Dec 18:34 host time.
 site: paleon-lab-msp.com
 sector: msp
 description: MSP-managed multi-client estate with clean parent/client controls plus a subtle Client B posture and a neglected Client C posture for cross-tenant scanner validation.
@@ -10,6 +12,8 @@ detections:
     expect:
       certificate_type: self_signed
       expires_in_days: 10
+      not_after: 2026-12-11T18:34:30Z
+      active_when: scan_date_before_not_after
     severity: medium
     claim: observed
 
@@ -96,6 +100,7 @@ detections:
       certificate_type: letsencrypt
       expires_within_days: 30
       not_after: 2026-12-21T15:06:08Z
+      active_when: scan_date_before_not_after_and_within_30_days
     severity: medium
     claim: observed
 
@@ -106,7 +111,41 @@ detections:
       certificate_type: letsencrypt
       expires_within_days: 30
       not_after: 2026-12-22T12:10:43Z
+      active_when: scan_date_before_not_after_and_within_30_days
     severity: medium
+    claim: observed
+
+  - id: cert-test-01-expired
+    category: tls
+    target: cert-test-01.paleon-lab-msp.com
+    expect:
+      certificate_type: letsencrypt
+      certificate_expired: true
+      not_after: 2026-12-21T15:06:08Z
+    active_when: scan_date_on_or_after_not_after
+    severity: high
+    claim: observed
+
+  - id: cert-test-02-expired
+    category: tls
+    target: cert-test-02.paleon-lab-msp.com
+    expect:
+      certificate_type: letsencrypt
+      certificate_expired: true
+      not_after: 2026-12-22T12:10:43Z
+    active_when: scan_date_on_or_after_not_after
+    severity: high
+    claim: observed
+
+  - id: clientb-tls-expired
+    category: tls
+    target: clientb.paleon-lab-msp.com
+    expect:
+      certificate_type: self_signed
+      certificate_expired: true
+      not_after: 2026-12-11T18:34:30Z
+    active_when: scan_date_on_or_after_not_after
+    severity: high
     claim: observed
 
 must_not_flag:
@@ -202,6 +241,7 @@ certificate_expectations:
     type: self_signed
     status: expiring_soon
     days_until_expiry: 10
+    not_after: 2026-12-11T18:34:30Z
 
   - hostname: clientc.paleon-lab-msp.com
     type: private_ca_signed
