@@ -13,7 +13,7 @@ detections:
       certificate_type: self_signed
       expires_in_days: 10
       not_after: 2026-12-11T18:34:30Z
-      active_when: scan_date_before_not_after
+    active_when: scan_date_before_not_after
     severity: medium
     claim: observed
 
@@ -100,7 +100,7 @@ detections:
       certificate_type: letsencrypt
       expires_within_days: 30
       not_after: 2026-12-21T15:06:08Z
-      active_when: scan_date_before_not_after_and_within_30_days
+    active_when: scan_date_before_not_after_and_within_30_days
     severity: medium
     claim: observed
 
@@ -111,7 +111,7 @@ detections:
       certificate_type: letsencrypt
       expires_within_days: 30
       not_after: 2026-12-22T12:10:43Z
-      active_when: scan_date_before_not_after_and_within_30_days
+    active_when: scan_date_before_not_after_and_within_30_days
     severity: medium
     claim: observed
 
@@ -242,6 +242,7 @@ certificate_expectations:
     status: expiring_soon
     days_until_expiry: 10
     not_after: 2026-12-11T18:34:30Z
+    active_when: scan_date_before_not_after
 
   - hostname: clientc.paleon-lab-msp.com
     type: private_ca_signed
@@ -258,6 +259,7 @@ certificate_expectations:
     type: letsencrypt
     status: expiring_soon
     not_after: 2026-12-21T15:06:08Z
+    active_when: scan_date_before_not_after_and_within_30_days
 
   # cert-test-02 serial: 05D960C38A7D7ADD206794215EF7449FE679
   # cert-test-02 notAfter: 2026-12-22T12:10:43Z
@@ -265,6 +267,7 @@ certificate_expectations:
     type: letsencrypt
     status: expiring_soon
     not_after: 2026-12-22T12:10:43Z
+    active_when: scan_date_before_not_after_and_within_30_days
 
 dns_email_expectations:
   - hostname: msp.paleon-lab-msp.com
